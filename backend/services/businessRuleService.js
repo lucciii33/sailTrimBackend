@@ -52,6 +52,28 @@ async function rulesFor({ companyId, doc }) {
 }
 
 /** The rules as a block for a test-writing prompt, or "" when there are none. */
+/**
+ * Approved rules for one MCP tool: its own, plus the ones for the whole server.
+ *
+ * Rules are scoped by repo, so an MCP server and the API in the same repo share
+ * the team's rules — "a cancelled order can't be paid" is true whichever way the
+ * call arrives. `appliesTo` holds tool names here, where the API side holds
+ * "METHOD /path".
+ */
+async function rulesForTool({ companyId, owner, repo, projectId, toolName }) {
+  const scope = scopeOf({ owner, repo, projectId });
+  if (!companyId || !scope) return [];
+  return BusinessRule.find({
+    companyId,
+    ...scope,
+    status: "approved",
+    $or: [{ appliesTo: { $size: 0 } }, { appliesTo: toolName }],
+  })
+    .sort({ updatedAt: -1 })
+    .limit(MAX_RULES_IN_PROMPT)
+    .lean();
+}
+
 function rulesNote(rules) {
   if (!rules?.length) return "";
   const lines = rules.map((r) => `- [${r.kind}] ${r.text}`);
@@ -275,6 +297,7 @@ function toMarkdown(rules, title) {
 module.exports = {
   scopeOf,
   rulesFor,
+  rulesForTool,
   rulesNote,
   proposeFromDiff,
   proposeFromCriteria,

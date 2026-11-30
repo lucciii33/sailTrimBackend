@@ -38,6 +38,10 @@ const mcpWatcherSchema = new mongoose.Schema(
       // The MCP bug hunter on each new tool — the report worth reading after a
       // merge. Same caveat: it calls the tools.
       runQa: { type: Boolean, default: true },
+      // Read the PR's acceptance criteria and check each one by invoking the
+      // tools, in order — the MCP side of the API's PR review. Off by default:
+      // it calls the tools with real arguments, so a tool that writes writes.
+      prReview: { type: Boolean, default: false },
     },
 
     // How long to keep looking for the new tools after a merge. The deploy lags

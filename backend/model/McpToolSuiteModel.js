@@ -21,6 +21,12 @@ const mcpToolCaseSchema = new mongoose.Schema({
   // tool to REJECT the input, so "it threw" is a pass, not a failure.
   expectError: { type: Boolean, default: false },
 
+  // Where this case came from, when a PR review proved it. Keeps a second
+  // "turn this review into regression" from copying the same test twice, and
+  // says in the tests page which merge earned the coverage.
+  fromPr: { type: Number, default: null },
+  fromReviewTest: { type: mongoose.Schema.Types.ObjectId, default: null },
+
   // Recorded on the first green run and compared on later ones — that's what
   // makes a regression suite catch behaviour that changed.
   baseline: {

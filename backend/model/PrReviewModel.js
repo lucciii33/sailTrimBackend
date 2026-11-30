@@ -9,7 +9,20 @@ const VERDICTS = ["pass", "fail", "review"];
 const testSchema = new mongoose.Schema(
   {
     type: { type: String, enum: TEST_TYPES, default: "functional" },
+    // "METHOD /path" on the API side; the tool's name on the MCP side.
     endpoint: String,
+    // MCP evidence: an invocation is a tool plus its arguments, not a request
+    // with a URL, so it gets its own fields rather than being bent into
+    // request/response above.
+    tool: { type: String, default: "" },
+    args: { type: mongoose.Schema.Types.Mixed, default: null },
+    result: { type: mongoose.Schema.Types.Mixed, default: null },
+    isError: { type: Boolean, default: false },
+    // The call never reached the server (transport error, timeout). Different
+    // from isError, which is the tool ANSWERING with an error — often the
+    // correct answer. An unreachable call says nothing about the code, so it
+    // never counts as a failure.
+    unreachable: { type: Boolean, default: false },
     name: String,
     covers: String,
     expectedStatus: { type: [Number], default: [] },
@@ -86,8 +99,9 @@ const criterionSchema = new mongoose.Schema(
     text: { type: String, required: true },
     // "METHOD /path" keys it is about.
     endpoints: { type: [String], default: [] },
-    // "manual" when it can't be checked through the API (UI, emails...).
-    testable: { type: String, enum: ["api", "manual"], default: "api" },
+    // How this criterion can be checked: by calling the API, by invoking MCP
+    // tools, or not automatically at all (UI, emails...).
+    testable: { type: String, enum: ["api", "mcp", "manual"], default: "api" },
     status: {
       type: String,
       enum: ["met", "not_met", "blocked", "untested", "manual"],
@@ -131,6 +145,15 @@ const prReviewSchema = new mongoose.Schema(
       index: true,
     },
     watcherId: { type: mongoose.Schema.Types.ObjectId, ref: "ApiWatcher" },
+    // Which half of the product was reviewed. The two reviews answer the same
+    // question — "does this PR do what it says?" — against different surfaces:
+    // HTTP endpoints, or the tools of a live MCP server.
+    surface: { type: String, enum: ["api", "mcp"], default: "api" },
+    mcpProjectId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "McpProject",
+      default: null,
+    },
     owner: { type: String, required: true },
     repo: { type: String, required: true },
     branch: { type: String, default: "" },

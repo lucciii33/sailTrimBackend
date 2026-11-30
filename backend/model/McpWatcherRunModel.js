@@ -43,6 +43,9 @@ const mcpWatcherRunSchema = new mongoose.Schema(
     // at run time, so a run resumed after a restart still compares against the
     // server as it was BEFORE the deploy — not against a list it already
     // partially refreshed.
+    // The QA review of the PR itself: its acceptance criteria, checked by
+    // invoking the tools.
+    prReviewId: { type: mongoose.Schema.Types.ObjectId, ref: "PrReview", default: null },
     toolsBeforeNames: { type: [String], default: [] },
     // Each tool's contract (input params + output shape) before the merge, keyed
     // by name — what lets a changed tool be told apart from an untouched one.

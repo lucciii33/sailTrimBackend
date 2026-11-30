@@ -4,7 +4,9 @@ const PrReview = require("../model/PrReviewModel");
 const BusinessRule = require("../model/BusinessRuleModel");
 const ApiQaConfig = require("../model/ApiQaConfig");
 const prReviewChat = require("../services/prReviewChatService");
+const mcpPrReviewChat = require("../services/mcpPrReviewChatService");
 const prRegression = require("../services/prRegressionService");
+const mcpPrRegression = require("../services/mcpPrRegressionService");
 const jobs = require("../services/jobService");
 const { getUserAnthropicClient } = require("../services/userKeyService");
 
@@ -29,13 +31,31 @@ async function findOwn(req, res) {
   return review;
 }
 
-/** GET /api/pr-reviews?owner=&repo= — newest first, without the evidence. */
+/**
+ * GET /api/pr-reviews?owner=&repo=&surface=&mcpProjectId= — newest first,
+ * without the evidence.
+ *
+ * API and MCP reviews live in the same collection, so a page that shows one
+ * surface has to say which: an MCP project's reviews carry the same owner/repo
+ * as the repo's API reviews, and listing them together would mix two different
+ * reports.
+ */
 const listReviews = asyncHandler(async (req, res) => {
   if (!requireCompany(req, res)) return;
   const filter = { companyId: req.user.companyId };
   if (req.query.owner && req.query.repo) {
     filter.owner = String(req.query.owner);
     filter.repo = String(req.query.repo);
+  }
+  if (req.query.mcpProjectId) {
+    if (!mongoose.isValidObjectId(req.query.mcpProjectId)) return res.json([]);
+    filter.mcpProjectId = req.query.mcpProjectId;
+    filter.surface = "mcp";
+  } else if (req.query.surface === "mcp") {
+    filter.surface = "mcp";
+  } else if (req.query.surface === "api") {
+    // Reviews written before the MCP side existed have no `surface` field.
+    filter.$or = [{ surface: "api" }, { surface: { $exists: false } }];
   }
   const list = await PrReview.find(filter)
     .select("-tests.request -tests.response -chat")
@@ -108,20 +128,24 @@ const decide = asyncHandler(async (req, res) => {
   res.json(review);
 });
 
-/** POST /api/pr-reviews/:id/chat { message } — talk to the agent about this review. */
+/**
+ * POST /api/pr-reviews/:id/chat { message } — talk to the agent about this
+ * review. An MCP review's agent invokes tools, the API's sends requests, so the
+ * review itself decides which one answers.
+ */
 const chat = asyncHandler(async (req, res) => {
   if (!requireCompany(req, res)) return;
-  if (!mongoose.isValidObjectId(req.params.id)) {
-    return res.status(404).json({ message: "Review not found" });
-  }
+  const review = await findOwn(req, res);
+  if (!review) return;
   const message = String(req.body?.message || "").trim();
   if (!message) return res.status(400).json({ message: "message is required" });
-  const review = await prReviewChat.chat({
-    reviewId: req.params.id,
+  const agent = review.surface === "mcp" ? mcpPrReviewChat : prReviewChat;
+  const updated = await agent.chat({
+    reviewId: review._id,
     companyId: req.user.companyId,
     message,
   });
-  res.json(review);
+  res.json(updated);
 });
 
 /**
@@ -137,6 +161,9 @@ const createRegression = asyncHandler(async (req, res) => {
     return res.status(409).json({ message: "The review hasn't finished yet" });
   }
   const anthropicClient = await getUserAnthropicClient(req.user._id);
+  // An MCP review's tests are tool invocations, so they go into the MCP tool
+  // suites, not the API ones.
+  const regression = review.surface === "mcp" ? mcpPrRegression : prRegression;
   const job = await jobs.start({
     kind: "pr_regression",
     target: {
@@ -147,7 +174,7 @@ const createRegression = asyncHandler(async (req, res) => {
     userId: req.user._id,
     companyId: req.user.companyId,
     work: async () => {
-      const done = await prRegression.createRegressionFromReview({
+      const done = await regression.createRegressionFromReview({
         reviewId: review._id,
         companyId: req.user.companyId,
         userId: req.user._id,

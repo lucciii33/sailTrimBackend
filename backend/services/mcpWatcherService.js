@@ -9,6 +9,7 @@ const mcpQa = require("./mcpQaService.js");
 const mcpToolSuites = require("./mcpToolSuiteService.js");
 const prDiff = require("./prDiffService.js");
 const usageLimit = require("./usageLimitService.js");
+const mcpPrReview = require("./mcpPrReviewService.js");
 const { liveInstallationIdFor } = require("./installationRepointService.js");
 const aiUsage = require("./aiUsageService.js");
 const { getAnthropicClientFor } = require("./userKeyService.js");
@@ -285,20 +286,22 @@ async function runClaimed(run, watcher) {
     // server's interface at all. A merge that only touched the API used to make
     // this watcher wait out the whole window for a deploy that would never
     // change a tool.
+    // Kept for the PR review below: the same diff, read once.
+    let prFiles = [];
     let diffTouched = [];
     let diffAdded = [];
     let diffRemoved = [];
     let diffAnalyzed = false;
     if (run.trigger?.kind === "merge" && run.trigger?.prNumber) {
       try {
-        const files = await prDiff.fetchPRFiles({
+        prFiles = await prDiff.fetchPRFiles({
           installationId: watcher.installationId,
           owner: watcher.owner,
           repo: watcher.repo,
           prNumber: run.trigger.prNumber,
         });
         const res = await prDiff.findTouched({
-          files,
+          files: prFiles,
           items: run.toolsBeforeNames || [],
           kind: "mcp",
           anthropicClient,
@@ -532,6 +535,42 @@ async function runClaimed(run, watcher) {
         }
       }
       rows.push(row);
+    }
+
+    // The QA review of the PR itself, against what its description promised.
+    // Last, because it invokes tools with real arguments and can change data the
+    // steps above read.
+    if (
+      watcher.actions?.prReview === true &&
+      run.trigger?.kind === "merge" &&
+      run.trigger?.prNumber
+    ) {
+      try {
+        const review = await mcpPrReview.reviewPullRequest({
+          watcher,
+          installationId: watcher.installationId,
+          prNumber: run.trigger.prNumber,
+          prTitle: run.trigger.prTitle || "",
+          files: prFiles,
+          // What this merge did to the server's tools, so the review tries to
+          // break exactly what changed — the same list the docs and tests above
+          // were built from.
+          changed: [
+            ...fresh.map((t) => ({ name: t.name, change: "new tool" })),
+            ...editedTools.map((e) => ({
+              name: e.name,
+              change: (e.changes || []).join("; ") || "changed in this PR",
+            })),
+          ],
+          liveTools,
+          anthropicClient,
+        });
+        run.prReviewId = review._id;
+      } catch (err) {
+        // The docs, tests and bug hunt above are done; losing the review is no
+        // reason to report the whole run as failed.
+        console.error("[mcp-watcher] PR review failed:", err.message);
+      }
     }
 
     run.newTools = rows;
