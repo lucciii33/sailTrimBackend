@@ -331,7 +331,15 @@ async function runClaimed(run, watcher) {
       1,
       Math.ceil(((watcher.wait?.maxMinutes ?? 15) * 60 * 1000) / intervalMs)
     );
-    const maxChecks = expectServerChange ? fullChecks : 1;
+    // One immediate check is enough when nothing about the interface can
+    // change — EXCEPT when the PR review is going to run: it tests behaviour,
+    // not shape, so it needs the new code deployed even though no tool will
+    // look different.
+    const reviewing =
+      watcher.actions?.prReview === true &&
+      run.trigger?.kind === "merge" &&
+      !!run.trigger?.prNumber;
+    const maxChecks = expectServerChange || reviewing ? fullChecks : 1;
 
     let liveTools = null;
     let reached = false;
@@ -540,11 +548,11 @@ async function runClaimed(run, watcher) {
     // The QA review of the PR itself, against what its description promised.
     // Last, because it invokes tools with real arguments and can change data the
     // steps above read.
-    if (
-      watcher.actions?.prReview === true &&
-      run.trigger?.kind === "merge" &&
-      run.trigger?.prNumber
-    ) {
+    if (reviewing) {
+      // The deploy the team knows they need, on top of the polling above: the
+      // tools can be live while the code behind them is still rolling out.
+      const waitMs = Math.min(Math.max(watcher.deployWaitMinutes || 0, 0), 30) * 60 * 1000;
+      if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
       try {
         const review = await mcpPrReview.reviewPullRequest({
           watcher,

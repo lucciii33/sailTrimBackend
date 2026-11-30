@@ -44,6 +44,14 @@ const mcpWatcherSchema = new mongoose.Schema(
       prReview: { type: Boolean, default: false },
     },
 
+    // How long to wait after the merge before reviewing the PR, in minutes.
+    // The tool-polling above waits for a tool to APPEAR; a PR that only changes
+    // what a tool does (its validation, its arithmetic) changes no schema, so
+    // nothing appears and the review would test the old deploy. Same bounds as
+    // the API watcher's, and 0 by default: a server that deploys in seconds
+    // shouldn't be made to wait.
+    deployWaitMinutes: { type: Number, default: 0, min: 0, max: 30 },
+
     // How long to keep looking for the new tools after a merge. The deploy lags
     // the merge by an unknown amount; checking once would usually see the old
     // server and report nothing.
