@@ -52,6 +52,12 @@ const mcpWatcherSchema = new mongoose.Schema(
     // shouldn't be made to wait.
     deployWaitMinutes: { type: Number, default: 0, min: 0, max: 30 },
 
+    // Which server the PR review invokes: the one this branch deploys to.
+    // Required for the review, and never taken from the project's own config,
+    // whose URL may well be production — the review calls tools with real
+    // arguments and tries to break them.
+    reviewServerUrl: { type: String, default: "", trim: true },
+
     // How long to keep looking for the new tools after a merge. The deploy lags
     // the merge by an unknown amount; checking once would usually see the old
     // server and report nothing.

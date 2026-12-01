@@ -106,7 +106,8 @@ async function createMcpWatcher(req, res) {
 
 async function updateMcpWatcher(req, res) {
   if (!requireCompany(req, res)) return;
-  const { enabled, actions, branch, wait, deployWaitMinutes } = req.body || {};
+  const { enabled, actions, branch, wait, deployWaitMinutes, reviewServerUrl } =
+    req.body || {};
   const watcher = await McpWatcher.findOne({
     _id: req.params.id,
     companyId: req.user.companyId,
@@ -120,6 +121,9 @@ async function updateMcpWatcher(req, res) {
   if (actions) watcher.actions = { ...(watcher.actions?.toObject?.() ?? watcher.actions), ...actions };
   if (deployWaitMinutes !== undefined) {
     watcher.deployWaitMinutes = Math.min(Math.max(Number(deployWaitMinutes) || 0, 0), 30);
+  }
+  if (reviewServerUrl !== undefined) {
+    watcher.reviewServerUrl = String(reviewServerUrl || "").trim().slice(0, 500);
   }
   if (wait) watcher.wait = { ...(watcher.wait?.toObject?.() ?? watcher.wait), ...wait };
   if (branch && branch !== watcher.branch) {

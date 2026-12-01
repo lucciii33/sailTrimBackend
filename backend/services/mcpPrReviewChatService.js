@@ -169,7 +169,17 @@ async function chat({ reviewId, companyId, message, anthropicClient = null }) {
     err.statusCode = 404;
     throw err;
   }
-  const config = project.config;
+  // The same server the review itself used, never the project's own: the chat
+  // invokes tools for real too.
+  const reviewUrl = String(watcher?.reviewServerUrl || "").trim();
+  if (!/^https?:\/\//i.test(reviewUrl)) {
+    const err = new Error(
+      "This review's watcher has no server URL set, so there is nothing safe to call."
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+  const config = { ...project.config, url: reviewUrl };
 
   // The server's tools as Olivia recorded them. Read from the project, not from
   // the live server: the chat must work even when the server is down, and it

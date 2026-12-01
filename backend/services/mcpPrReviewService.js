@@ -852,6 +852,20 @@ async function reviewPullRequest({
       return review;
     }
 
+    // Never the project's own URL: that is the server the team watches, and
+    // these tests invoke tools with real arguments and try to break them. The
+    // API side refuses the same way, for the same reason.
+    const reviewUrl = String(watcher.reviewServerUrl || "").trim();
+    if (!/^https?:\/\//i.test(reviewUrl)) {
+      review.verdict = "review";
+      review.verdictReason =
+        "Not reviewed: set the URL of the MCP server this branch deploys to on " +
+        "the watcher. Olivia never sends these tests to the project's own server.";
+      review.status = "done";
+      await review.save();
+      return review;
+    }
+
     const client = aiUsage.tag(anthropicClient || getAnthropic(), {
       action: "mcp_pr_review",
       surface: "mcp",
@@ -917,7 +931,8 @@ async function reviewPullRequest({
         })
       : [];
 
-    const config = project.config;
+    // The project's transport and auth, pointed at the review's server.
+    const config = { ...project.config, url: reviewUrl };
     const captured = {};
 
     // In order: a criterion may depend on the state the previous one left.
