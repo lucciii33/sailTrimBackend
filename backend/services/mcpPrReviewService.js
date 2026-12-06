@@ -6,6 +6,7 @@ const aiUsage = require("./aiUsageService.js");
 const { modelFor } = require("./modelRouter.js");
 const prDiff = require("./prDiffService");
 const mcpLab = require("./mcpLabService.js");
+const secrets = require("./secretRedactor.js");
 const mcpQa = require("./mcpQaService.js");
 const businessRules = require("./businessRuleService.js");
 const { getOctokit } = require("./githubService");
@@ -366,6 +367,11 @@ async function runToolCase({ c, toolName, config, client, companyId, userId, sou
   const assertions = (Array.isArray(c.assertions) ? c.assertions : [])
     .map((a) => String(a).slice(0, 300))
     .slice(0, 8);
+  // The tool is called with the real arguments; what gets SAVED is a copy with
+  // credentials masked. Evidence is shown to people and kept in the database,
+  // and an argument called "api_key" is not ours to store.
+  const realArgs = c.args ?? {};
+  const safeArgs = secrets.redact(realArgs);
   const base = {
     type,
     endpoint: toolName,
@@ -374,7 +380,8 @@ async function runToolCase({ c, toolName, config, client, companyId, userId, sou
     covers: String(c.covers || "").slice(0, 300),
     assertions,
     source,
-    args: c.args ?? {},
+    args: safeArgs.value,
+    redacted: safeArgs.redacted,
   };
 
   // Asked for, never guessed: a case that needs an id nobody has is reported as
@@ -392,7 +399,7 @@ async function runToolCase({ c, toolName, config, client, companyId, userId, sou
     invocation = await mcpLab.invokeTool({
       config,
       toolName,
-      args: base.args,
+      args: realArgs,
       saveTrace: false,
       companyId,
       userId,
@@ -410,13 +417,19 @@ async function runToolCase({ c, toolName, config, client, companyId, userId, sou
 
   const response = invocation.toolResponse;
   const isError = invocation.status === "error" || response?.isError === true;
-  const text = resultText(response);
+  // Masked once, then used for everything: what is judged, what is stored and
+  // what is shown. The judge is Claude, so a credential the tool returned has
+  // no business there either.
+  const safeResult = secrets.redactText(resultText(response));
+  const text = safeResult.value;
+  const redacted = safeArgs.redacted || safeResult.redacted;
 
   // A case that must be refused is judged the other way round: the refusal is
   // the pass. Without this every security and boundary case would "fail".
   if (c.expectsError === true) {
     return {
       ...base,
+      redacted,
       passed: isError,
       isError,
       result: text,
@@ -441,6 +454,7 @@ async function runToolCase({ c, toolName, config, client, companyId, userId, sou
 
   return {
     ...base,
+    redacted,
     passed: !isError && !unproven && verdicts.every((v) => v.passed),
     isError,
     result: text,
@@ -972,7 +986,7 @@ async function reviewPullRequest({
             needs:
               "A value an earlier step was supposed to produce never arrived, so this " +
               "invocation would have run with a placeholder.",
-            args,
+            args: secrets.redact(args).value,
           });
           break;
         }
@@ -999,7 +1013,7 @@ async function reviewPullRequest({
             passed: false,
             isError: true,
             unreachable: true,
-            args,
+            args: secrets.redact(args).value,
             result: { error: err.message },
             reason: `The tool could not be invoked: ${err.message}`,
           });
@@ -1009,7 +1023,14 @@ async function reviewPullRequest({
         const response = invocation.toolResponse;
         const isError =
           invocation.status === "error" || response?.isError === true;
-        const text = resultText(response);
+        // Two versions on purpose. `rawText` never leaves this loop: the plan
+        // captures ids (and sometimes a session token) from it to feed the next
+        // step, and masking it first would break a legitimate flow. `text` is
+        // the masked copy — the only one that is judged, stored or shown.
+        const rawText = resultText(response);
+        const safeResult = secrets.redactText(rawText);
+        const text = safeResult.value;
+        const safeStepArgs = secrets.redact(args);
         // A step whose assertions nobody could judge is unproven, not passed:
         // `[].every()` is true, so an empty verdict list would mark a step green
         // on a judge failure — or on a step the planner left with nothing to
@@ -1045,7 +1066,8 @@ async function reviewPullRequest({
           assertions: step.assertions,
           passed,
           isError,
-          args,
+          args: safeStepArgs.value,
+          redacted: safeStepArgs.redacted || safeResult.redacted,
           result: text,
           reason: isError
             ? "The tool returned an error."
@@ -1060,7 +1082,7 @@ async function reviewPullRequest({
         if (step.capture && !isError) {
           let parsedResult = null;
           try {
-            parsedResult = JSON.parse(text);
+            parsedResult = JSON.parse(rawText);
           } catch (_) {
             /* not JSON: nothing to capture from */
           }
@@ -1147,8 +1169,13 @@ async function reviewPullRequest({
             title: bug.title || bug.testCaseName || tool.name,
             description: bug.description || "",
             testCaseName: bug.testCaseName || "",
-            request: { tool: bug.toolName || tool.name, args: bug.args || {} },
-            response: { result: bug.response ?? null },
+            // Same rule as the tests: a bug report is evidence that gets
+            // stored and read, so it carries no credentials either.
+            request: {
+              tool: bug.toolName || tool.name,
+              args: secrets.redact(bug.args || {}).value,
+            },
+            response: { result: secrets.redact(bug.response ?? null).value },
           });
         }
         // Data it needed and couldn't find becomes a question, not a guess.

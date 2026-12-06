@@ -7,6 +7,7 @@ const mcpLab = require("./mcpLabService.js");
 const Anthropic = require("@anthropic-ai/sdk");
 const aiUsage = require("./aiUsageService.js");
 const { modelFor } = require("./modelRouter.js");
+const assertionAudit = require("./assertionAudit.js");
 
 // Saved smoke / regression suites for MCP tools — the counterpart of
 // apiSuiteService on the API side, and deliberately the same shape so both
@@ -156,31 +157,55 @@ async function generateSuite({
   const doc = await McpDoc.findOne({ projectId, toolName, companyId });
 
   const client = aiUsage.tag(anthropicClient || getAnthropic(), { action: "mcp_suites", surface: "mcp" });
-  const resp = await client.messages.create({
-    model: modelFor("suites"),
-    max_tokens: 3000,
-    system: kind === "smoke" ? SMOKE_SYSTEM : REGRESSION_SYSTEM,
-    messages: [
-      {
-        role: "user",
-        content: `TOOL:\n${JSON.stringify(
-          {
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.inputSchema,
-            sampleArgs: doc?.sampleArgs || null,
-            summary: doc?.summary || null,
-            examples: doc?.examples || [],
-          },
-          null,
-          2
-        )}`,
-      },
-    ],
-  });
+  const toolPrompt = `TOOL:\n${JSON.stringify(
+    {
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      sampleArgs: doc?.sampleArgs || null,
+      summary: doc?.summary || null,
+      examples: doc?.examples || [],
+    },
+    null,
+    2
+  )}`;
 
-  const parsed = safeParseJson(extractText(resp));
-  const raw = Array.isArray(parsed?.cases) ? parsed.cases : [];
+  const ask = async (extra) => {
+    const resp = await client.messages.create({
+      model: modelFor("suites"),
+      max_tokens: 3000,
+      system: kind === "smoke" ? SMOKE_SYSTEM : REGRESSION_SYSTEM,
+      messages: [{ role: "user", content: extra ? `${toolPrompt}\n\n${extra}` : toolPrompt }],
+    });
+    const parsed = safeParseJson(extractText(resp));
+    return Array.isArray(parsed?.cases) ? parsed.cases : [];
+  };
+
+  // A check that can never fail is worse than no check: the suite runs green
+  // forever and the customer reads it as coverage. So the generated cases are
+  // audited, and the model gets ONE chance to rewrite what it got wrong before
+  // anything is saved.
+  let raw = await ask("");
+  let audit = assertionAudit.auditCases(raw);
+  if (audit.rejected.length || audit.dropped.length) {
+    const feedback = assertionAudit.auditFeedback(audit);
+    const second = await ask(feedback).catch(() => []);
+    if (second.length) {
+      const retried = assertionAudit.auditCases(second);
+      // Keep the better attempt, by how many real cases survived.
+      if (retried.cases.length >= audit.cases.length) {
+        raw = second;
+        audit = retried;
+      }
+    }
+    if (audit.dropped.length) {
+      console.warn(
+        `[mcp-suites] ${toolName}/${kind}: dropped ${audit.dropped.length} case(s) ` +
+          `that checked nothing: ${audit.dropped.map((d) => d.case).join(", ")}`
+      );
+    }
+  }
+
   if (!raw.length) {
     const err = new Error(
       `The generator returned no test cases for "${toolName}". Try again.`
@@ -188,8 +213,16 @@ async function generateSuite({
     err.statusCode = 502;
     throw err;
   }
+  if (!audit.cases.length) {
+    const err = new Error(
+      `Every case generated for "${toolName}" checked nothing that could fail, ` +
+        `so none were saved. Try again.`
+    );
+    err.statusCode = 502;
+    throw err;
+  }
 
-  const cases = raw.map((c) => ({
+  const cases = audit.cases.map((c) => ({
     name: c.name || `${toolName} ${kind}`,
     covers: c.covers || "",
     category: c.category || "happy_path",

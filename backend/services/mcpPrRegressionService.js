@@ -3,6 +3,7 @@ const McpToolSuite = require("../model/McpToolSuiteModel.js");
 const McpTool = require("../model/McpToolModel.js");
 const aiUsage = require("./aiUsageService.js");
 const { modelFor } = require("./modelRouter.js");
+const assertionAudit = require("./assertionAudit.js");
 const { groupForTool } = require("./mcpToolSuiteService.js");
 const mcpPrReview = require("./mcpPrReviewService.js");
 
@@ -39,6 +40,10 @@ function caseFromTest(test, prNumber) {
   // a test that passed because triage excused it proves nothing to re-run.
   if (!test.passed || test.blocked || test.triage) return null;
   if (!test.tool) return null;
+  // Evidence with credentials masked can't become a saved test: its arguments
+  // are now "[redacted]", so re-running it would call the tool with that
+  // literal string. Better no case than a case that always fails.
+  if (test.redacted) return null;
   // An assertion is what makes the case checkable later; without one, re-running
   // it would assert nothing.
   const assertions = (test.assertions || []).map((a) => String(a)).filter(Boolean);
@@ -113,7 +118,11 @@ async function suggestMoreCases({ tool, existing, criteria, client }) {
       return null;
     }
   })();
-  return (Array.isArray(parsed?.cases) ? parsed.cases : [])
+  // A case whose checks can never fail would run green in the suite forever.
+  const audited = assertionAudit.auditCases(
+    Array.isArray(parsed?.cases) ? parsed.cases : []
+  );
+  return audited.cases
     .slice(0, MAX_EXTRA_CASES)
     .map((c) => ({
       name: String(c.name || "").slice(0, 160),

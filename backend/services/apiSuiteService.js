@@ -10,6 +10,7 @@ const {
 const Anthropic = require("@anthropic-ai/sdk");
 const aiUsage = require("./aiUsageService.js");
 const { modelFor } = require("./modelRouter.js");
+const assertionAudit = require("./assertionAudit.js");
 const businessRules = require("./businessRuleService");
 
 // Persistent test suites per endpoint — the API-side counterpart of the MCP
@@ -182,20 +183,41 @@ async function generateSuite({
   );
 
   const client = aiUsage.tag(anthropicClient || getAnthropic(), { action: "api_suites", surface: "api" });
-  const resp = await client.messages.create({
-    model: modelFor("suites"),
-    max_tokens: 4000,
-    system: kind === "smoke" ? SMOKE_SYSTEM : REGRESSION_SYSTEM,
-    messages: [
-      {
-        role: "user",
-        content: `ENDPOINT SPEC:\n${JSON.stringify(specForPrompt(doc), null, 2)}${envNote}${rulesNote}`,
-      },
-    ],
-  });
+  const specPrompt = `ENDPOINT SPEC:\n${JSON.stringify(specForPrompt(doc), null, 2)}${envNote}${rulesNote}`;
 
-  const parsed = safeParseJson(extractText(resp));
-  const raw = Array.isArray(parsed?.cases) ? parsed.cases : [];
+  const ask = async (extra) => {
+    const resp = await client.messages.create({
+      model: modelFor("suites"),
+      max_tokens: 4000,
+      system: kind === "smoke" ? SMOKE_SYSTEM : REGRESSION_SYSTEM,
+      messages: [{ role: "user", content: extra ? `${specPrompt}\n\n${extra}` : specPrompt }],
+    });
+    const parsed = safeParseJson(extractText(resp));
+    return Array.isArray(parsed?.cases) ? parsed.cases : [];
+  };
+
+  // A check that can never fail is worse than no check: the suite runs green
+  // forever and the customer reads it as coverage. The generated cases are
+  // audited, and the model gets ONE chance to rewrite what it got wrong.
+  let raw = await ask("");
+  let audit = assertionAudit.auditCases(raw);
+  if (audit.rejected.length || audit.dropped.length) {
+    const second = await ask(assertionAudit.auditFeedback(audit)).catch(() => []);
+    if (second.length) {
+      const retried = assertionAudit.auditCases(second);
+      if (retried.cases.length >= audit.cases.length) {
+        raw = second;
+        audit = retried;
+      }
+    }
+    if (audit.dropped.length) {
+      console.warn(
+        `[api-suites] ${doc.method} ${doc.path}/${kind}: dropped ${audit.dropped.length} ` +
+          `case(s) that checked nothing: ${audit.dropped.map((d) => d.case).join(", ")}`
+      );
+    }
+  }
+
   if (!raw.length) {
     const err = new Error(
       "The generator returned no test cases for this endpoint. Try again."
@@ -203,8 +225,16 @@ async function generateSuite({
     err.statusCode = 502;
     throw err;
   }
+  if (!audit.cases.length) {
+    const err = new Error(
+      "Every case generated for this endpoint checked nothing that could fail, " +
+        "so none were saved. Try again."
+    );
+    err.statusCode = 502;
+    throw err;
+  }
 
-  const cases = raw.map((c) => ({
+  const cases = audit.cases.map((c) => ({
     name: c.name || `${doc.method} ${doc.path}`,
     covers: c.covers || "",
     category: c.category || "happy_path",
@@ -309,7 +339,12 @@ async function suggestMoreCases({ doc, existing = [], criteria = [], companyId, 
     ],
   });
   const parsed = safeParseJson(extractText(resp));
-  const raw = Array.isArray(parsed?.cases) ? parsed.cases.slice(0, 5) : [];
+  // Same bar as a generated suite: a case added here is saved and re-run, so a
+  // check that can never fail would sit in the regression suite forever.
+  const audited = assertionAudit.auditCases(
+    Array.isArray(parsed?.cases) ? parsed.cases : []
+  );
+  const raw = audited.cases.slice(0, 5);
   return raw.map((c) => ({
     name: c.name || `${doc.method} ${doc.path}`,
     covers: c.covers || "",

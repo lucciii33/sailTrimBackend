@@ -23,6 +23,10 @@ const testSchema = new mongoose.Schema(
     // correct answer. An unreachable call says nothing about the code, so it
     // never counts as a failure.
     unreachable: { type: Boolean, default: false },
+    // Credentials were masked in this test's args or result. Kept so the UI can
+    // say so, and so the regression never saves a case whose arguments are now
+    // "[redacted]" and could not run again.
+    redacted: { type: Boolean, default: false },
     name: String,
     covers: String,
     expectedStatus: { type: [Number], default: [] },
