@@ -7,6 +7,7 @@ const McpBug = require("../model/McpBugModel.js");
 const McpTool = require("../model/McpToolModel.js");
 const McpDoc = require("../model/McpDocModel.js");
 const mcpLab = require("./mcpLabService.js");
+const secrets = require("./secretRedactor.js");
 const mcpDocs = require("./mcpDocService.js");
 const { publicServerUrl } = require("./mcpProjectService.js");
 
@@ -449,14 +450,19 @@ async function runQa({
       userId,
       companyId,
     });
-    const parsedResponse = mcpDocs.extractToolResponseJson(run.toolResponse);
+    // Masked before anything keeps it: the execution is saved on the run, shown
+    // in the UI, and sent to the judge. A token the tool returned belongs in
+    // none of those.
+    const parsedResponse = secrets.redact(
+      mcpDocs.extractToolResponseJson(run.toolResponse)
+    ).value;
     const execution = {
       status: run.status,
       error: run.error,
       latencyMs: Date.now() - started,
-      args: testCase.args || {},
+      args: secrets.redact(testCase.args || {}).value,
       response: parsedResponse,
-      rawToolResponse: run.toolResponse,
+      rawToolResponse: secrets.redact(run.toolResponse).value,
       responseSchema: run.status === "ok" && !run.error ? mcpDocs.inferJsonSchema(parsedResponse) : null,
     };
     let judged = await judgeCase({ testCase, tool, execution, provider, model, anthropicClient });
@@ -499,9 +505,9 @@ async function runQa({
         docId: projectDoc?._id,
         toolName: testCase.toolName,
         testCaseName: testCase.name,
-        args: testCase.args || {},
+        args: secrets.redact(testCase.args || {}).value,
         response: parsedResponse,
-        rawToolResponse: run.toolResponse,
+        rawToolResponse: secrets.redact(run.toolResponse).value,
         ...judged.bug,
       });
     }

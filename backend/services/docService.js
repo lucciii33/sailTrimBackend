@@ -212,6 +212,15 @@ async function callClaudeForDocs({ filePath, content, mountContext, schemaContex
   return { endpoints, usage };
 }
 
+// The endpoints come back from Claude, which wrote the example values by
+// reading the repo. If the code has a hardcoded key or the model copied one out
+// of a fixture, it would be stored in the docs and shown as an example. Masked
+// on the way in, for the same reason as everywhere else.
+function safeEndpoints(endpoints) {
+  const secrets = require("./secretRedactor.js");
+  return (endpoints || []).map((ep) => secrets.redact(ep).value);
+}
+
 // ---------- Public API ----------
 
 /**
@@ -222,7 +231,7 @@ async function generateAndSaveDocs(diff, prNumber, repo, owner, userId, mountCon
   const { endpoints, usage } = await callClaudeForDocs({ diff, mountContext, anthropicClient });
   if (endpoints.length === 0) return { endpoints: [], usage };
 
-  const ops = endpoints.map((ep) => ({
+  const ops = safeEndpoints(endpoints).map((ep) => ({
     updateOne: {
       filter: { method: ep.method, path: ep.path, repo, owner },
       update: {
@@ -266,7 +275,7 @@ async function saveBackfillDocs({
 }) {
   if (!endpoints.length) return 0;
 
-  const ops = endpoints.map((ep) => ({
+  const ops = safeEndpoints(endpoints).map((ep) => ({
     updateOne: {
       // branch is part of the key: the same endpoint on main and on dev are two
       // docs, not one that keeps overwriting the other.

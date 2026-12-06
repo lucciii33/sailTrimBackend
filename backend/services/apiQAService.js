@@ -1146,8 +1146,10 @@ async function findBugs({
       category: e.testCase.category || null,
       rationale: e.testCase.rationale || "",
       expectedStatus: e.testCase.expectedStatus || [],
-      request: e.result.request,
-      response: e.result.response,
+      // This structure is what gets saved on the run and read back in the UI,
+      // so it carries no credentials. The live exchange above is untouched.
+      request: safeExchange(e.result.request),
+      response: safeExchange(e.result.response),
       isBug: Boolean(bug),
       // Happy path we couldn't verify for lack of a real id — not a pass, not a bug.
       needsData: needsDataNames.has(e.testCase.name),
@@ -1512,8 +1514,10 @@ async function findBugsForSection({
       targetMethod: e.testCase.targetMethod || null,
       targetPath: e.testCase.targetPath || null,
       expectedStatus: e.testCase.expectedStatus || [],
-      request: e.result.request,
-      response: e.result.response,
+      // This structure is what gets saved on the run and read back in the UI,
+      // so it carries no credentials. The live exchange above is untouched.
+      request: safeExchange(e.result.request),
+      response: safeExchange(e.result.response),
       isBug: Boolean(bug),
       bugTitle: bug?.title || null,
       bugDescription: bug?.description || null,

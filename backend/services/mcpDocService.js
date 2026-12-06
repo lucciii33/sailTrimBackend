@@ -4,6 +4,7 @@ const aiUsage = require("./aiUsageService.js");
 
 const McpDoc = require("../model/McpDocModel.js");
 const mcpLab = require("./mcpLabService.js");
+const secrets = require("./secretRedactor.js");
 const { publicServerUrl } = require("./mcpProjectService.js");
 
 let _openai = null;
@@ -247,12 +248,13 @@ async function verifyToolResponse({
     return {
       responseVerified: false,
       responseStatus: "unverified",
-      sampleArgs,
+      sampleArgs: secrets.redact(sampleArgs).value,
       sampleResponse: null,
       // Even on error, trim to a single-object sample — never persist bulk data.
       rawToolResponse:
-        sampleArraysForDocs(extractToolResponseJson(result.toolResponse)) ||
-        null,
+        secrets.redact(
+          sampleArraysForDocs(extractToolResponseJson(result.toolResponse)),
+        ).value || null,
       responseExample: null,
       responseSchema: null,
       inferredOutputSchema: null,
@@ -260,14 +262,18 @@ async function verifyToolResponse({
     };
   }
 
-  const sampleResponse = sampleArraysForDocs(
-    extractToolResponseJson(result.toolResponse),
-  );
+  // The docs keep a real response from the customer's server, so a token or an
+  // api key in it would be stored and shown like any other example value. The
+  // schema is inferred from the masked copy too: "[redacted]" is still a
+  // string, so the inferred shape doesn't change.
+  const sampleResponse = secrets.redact(
+    sampleArraysForDocs(extractToolResponseJson(result.toolResponse)),
+  ).value;
   const inferredOutputSchema = inferJsonSchema(sampleResponse);
   return {
     responseVerified: true,
     responseStatus: "final",
-    sampleArgs,
+    sampleArgs: secrets.redact(sampleArgs).value,
     sampleResponse,
     // Store only the trimmed single-object sample (arrays cut to 1 element),
     // never the full raw payload — so we never persist a customer's bulk data.

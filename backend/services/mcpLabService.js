@@ -26,6 +26,7 @@ const Anthropic = require("@anthropic-ai/sdk");
 const aiUsage = require("./aiUsageService.js");
 
 const { McpTrace } = require("../model/mcpTraceModel.js");
+const secrets = require("./secretRedactor.js");
 
 function publicServerUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== "string") return rawUrl;
@@ -253,9 +254,12 @@ async function invokeTool({
       serverUrl: publicServerUrl(config.url),
       transport: config.transport || "http",
       toolName,
-      toolArgs: args,
+      // The trace is a stored record of a real call, so credentials in the
+      // arguments or the response are masked before it is written. What the
+      // caller gets back is untouched: the live value is still returned.
+      toolArgs: secrets.redact(args).value,
       toolSchema,
-      toolResponse,
+      toolResponse: secrets.redact(toolResponse).value,
       latencyMs,
       status,
       error: errorMsg,
