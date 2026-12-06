@@ -6,6 +6,7 @@ const Doc = require("../model/DocModel");
 const ApiQaConfig = require("../model/ApiQaConfig");
 const ApiProject = require("../model/ApiProject");
 const Bug = require("../model/BugModel");
+const secrets = require("./secretRedactor.js");
 const TestRun = require("../model/TestRunModel");
 const SuiteRun = require("../model/SuiteRunModel");
 const { decrypt } = require("./secretCrypto");
@@ -678,6 +679,18 @@ Rules:
 //
 // `authHeaderNames` is the set the runner actually built for this project, so
 // the check follows the configuration instead of guessing a name.
+/**
+ * A copy of one half of an exchange that is safe to store or to show.
+ *
+ * Applied where the record is KEPT, never where the request is made: the PR
+ * review reads values out of a live response to build its next step, and
+ * masking it there would break that.
+ */
+function safeExchange(half) {
+  if (!half) return half;
+  return secrets.redact(half).value;
+}
+
 function requestHadAuth(requestHeaders, authHeaderNames) {
   if (!requestHeaders) return false;
   const present = Object.keys(requestHeaders).map((k) => k.toLowerCase());
