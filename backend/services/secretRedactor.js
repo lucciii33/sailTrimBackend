@@ -25,11 +25,16 @@ const MASK = "[redacted]";
 // Field names that say "this is a credential" on any server.
 const SECRET_KEY = /(^|[_\-.])(auth|authorization|token|secret|password|passwd|pwd|credential|credentials|cookie|session|bearer|signature|privatekey)($|[_\-.])|api[_\-.]?key|access[_\-.]?key|secret[_\-.]?key|private[_\-.]?key|refresh[_\-.]?token|client[_\-.]?secret/i;
 
+// Fields whose name contains a credential word but which only ever hold
+// metadata: "token_type": "Bearer" is not a secret, and blanking it makes the
+// docs read as if something were hidden when nothing was.
+const NOT_SECRET_KEY = /(^|[_\-.])(token|auth|key|credential|secret|session)[_\-.](type|types|name|names|id|ids|count|length|expiry|expires|expires_at|created_at|updated_at|format|scheme|prefix|hint|last4|suffix|required|enabled)($|[_\-.])/i;
+
 // Values that are credentials whatever they are called. Prefixes first, because
 // those are certain; the length rules are last and deliberately long, so an id
 // or a hash in a normal field isn't blanked out as a false alarm.
 const SECRET_VALUE = [
-  /\bsk-[A-Za-z0-9_-]{16,}/,              // OpenAI / Anthropic style
+  /\bsk[-_][A-Za-z0-9_-]{16,}/,           // sk-… and sk_test_… (Stripe style)
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}/, // GitHub
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/, // JWT
@@ -86,7 +91,9 @@ function redact(value, { maxDepth = 8 } = {}) {
 
     const out = {};
     for (const [k, v] of Object.entries(node)) {
-      out[k] = walk(v, depth + 1, keyIsSecret || SECRET_KEY.test(normaliseKey(k)));
+      const name = normaliseKey(k);
+      const isSecret = NOT_SECRET_KEY.test(name) ? false : SECRET_KEY.test(name);
+      out[k] = walk(v, depth + 1, keyIsSecret || isSecret);
     }
     return out;
   };
