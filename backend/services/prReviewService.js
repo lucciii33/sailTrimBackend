@@ -3,6 +3,7 @@ const PrReview = require("../model/PrReviewModel");
 const aiUsage = require("./aiUsageService.js");
 const { modelFor } = require("./modelRouter.js");
 const prDiff = require("./prDiffService");
+const secrets = require("./secretRedactor.js");
 const businessRules = require("./businessRuleService");
 const { resolveDocRunConfig, executeTestCase, findBugs } = require("./apiQAService");
 const { judgeAssertions } = require("./apiSuiteService");
@@ -117,7 +118,9 @@ const CREDENTIAL_HEADER = /auth|token|key|secret|cookie|session|password/i;
 function redactHeaders(headers) {
   const out = {};
   for (const [k, v] of Object.entries(headers || {})) {
-    out[k] = CREDENTIAL_HEADER.test(k) ? "[redacted]" : v;
+    // The name first, as before. Then the value, for the header nobody thought
+    // to call a credential: "x-client" carrying a JWT is still a credential.
+    out[k] = CREDENTIAL_HEADER.test(k) ? "[redacted]" : secrets.redactText(String(v ?? "")).value;
   }
   return out;
 }
@@ -126,6 +129,20 @@ function truncateBody(body) {
   if (body == null) return body;
   const text = typeof body === "string" ? body : JSON.stringify(body);
   return text.length > MAX_BODY_CHARS ? `${text.slice(0, MAX_BODY_CHARS)}… [truncated]` : body;
+}
+
+/**
+ * A body that is safe to store and show.
+ *
+ * Headers were already masked; bodies were not, and a credential arrives in a
+ * body just as often — a login's response carrying a token, a request creating
+ * an integration with its secret. Same two signals as the MCP side: the field
+ * name, and the shape of the value.
+ */
+function safeBody(body) {
+  if (body == null) return body;
+  if (typeof body === "string") return truncateBody(secrets.redactText(body).value);
+  return truncateBody(secrets.redact(body).value);
 }
 
 function parseJson(text) {
@@ -282,12 +299,12 @@ async function runCase({ c, doc, config, variables, client, endpoint, source = "
         method: execution.request.method,
         url: execution.request.url,
         headers: redactHeaders(execution.request.headers),
-        body: truncateBody(execution.request.body),
+        body: safeBody(execution.request.body),
       },
       response: {
         status: execution.response.status,
         durationMs: execution.response.durationMs,
-        body: truncateBody(execution.response.body),
+        body: safeBody(execution.response.body),
         error: execution.response.error || "",
       },
     };
@@ -323,12 +340,12 @@ async function runCase({ c, doc, config, variables, client, endpoint, source = "
       method: execution.request.method,
       url: execution.request.url,
       headers: redactHeaders(execution.request.headers),
-      body: truncateBody(execution.request.body),
+      body: safeBody(execution.request.body),
     },
     response: {
       status,
       durationMs: execution.response.durationMs,
-      body: truncateBody(execution.response.body),
+      body: safeBody(execution.response.body),
       error: execution.response.error || "",
     },
   };
@@ -972,7 +989,7 @@ async function reviewPullRequest({
             request: e.request && { ...e.request, headers: redactHeaders(e.request.headers) },
             response: e.response && {
               status: e.response.status,
-              body: truncateBody(e.response.body),
+              body: safeBody(e.response.body),
               error: e.response.error || "",
             },
           });
